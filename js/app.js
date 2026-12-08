@@ -2,19 +2,22 @@
 (function () {
   "use strict";
 
-  const LANG_KEY = "poo_master_lang";
-  const STORAGE_KEYS = { cpp: "poo_master_v1", py: "poo_master_py_v1" };
+  const LANG_KEY = "poo_master_lang_v2";
+  const STORAGE_KEYS = { both: "poo_master_v1", cpp: "poo_master_v1", py: "poo_master_py_v1" };
   const BOX_DAYS = [0, 0, 1, 3, 7, 14]; // intervale Leitner în zile (box 1..5)
 
   let lang = (function () {
-    try { return localStorage.getItem(LANG_KEY) === "py" ? "py" : "cpp"; } catch { return "cpp"; }
+    try {
+      const v = localStorage.getItem(LANG_KEY);
+      return ["both", "cpp", "py"].includes(v) ? v : "both";
+    } catch { return "both"; }
   })();
 
   const getCourses  = () => lang === "py" ? window.COURSES_PY  : window.COURSES;
   const getQuiz     = () => lang === "py" ? window.QUIZ_PY     : window.QUIZ;
   const getCards    = () => lang === "py" ? window.CARDS_PY    : window.CARDS;
   const getPractice = () => lang === "py" ? window.PRACTICE_PY : window.PRACTICE;
-  const langLabel   = () => lang === "py" ? "Python" : "C++";
+  const langLabel   = () => lang === "both" ? "C++ ∥ Python" : (lang === "py" ? "Python" : "C++");
 
   // ---------- Stare persistentă ----------
   function defaultState() {
@@ -145,8 +148,9 @@
     return s;
   }
 
-  function codeBlock(code) {
-    return `<pre class="code"><code>${lang === "py" ? highlightPy(code) : highlightCpp(code)}</code></pre>`;
+  function codeBlock(code, forcedLang) {
+    const l = forcedLang || (lang === "py" ? "py" : "cpp");
+    return `<pre class="code"><code>${l === "py" ? highlightPy(code) : highlightCpp(code)}</code></pre>`;
   }
 
   let toastTimer = null;
@@ -223,6 +227,7 @@
     window.scrollTo({ top: 0, behavior: "instant" });
 
     const main = $("#main");
+    main.classList.toggle("wide", lang === "both" && ((view === "lessons" && !!activeCourseId) || view === "practice" || view === "cheat"));
     if (view === "home") renderHome(main);
     else if (view === "lessons") activeCourseId ? renderLessonDetail(main, activeCourseId) : renderLessonsList(main);
     else if (view === "cards") renderCards(main, opts.filter || "all");
@@ -253,12 +258,14 @@
       <div class="hero">
         <h1>Bun venit la POO Master (${langLabel()})!</h1>
         <p class="lead" style="color:#d6dcff;margin-bottom:16px">
-          Toate cele 10 cursuri (Curs 2 – Curs 11) în <b>${langLabel()}</b>: lecții structurate, ${cards.length} flashcards cu repetiție spațiată, ${quiz.length} grile cu explicații și simulare de examen.
+          ${lang === "both"
+            ? `Studiază <b>C++ și Python în paralel</b> pe toate cele 10 cursuri (Curs 2 – Curs 11). Examenul, quiz-urile și flashcards-urile sunt orientate pe <b>C++</b> (materia de examen), cu echivalentele Python alături.`
+            : `Toate cele 10 cursuri (Curs 2 – Curs 11) în <b>${langLabel()}</b>: lecții structurate, ${cards.length} flashcards cu repetiție spațiată, ${quiz.length} grile cu explicații și simulare de examen (C++).`}
         </p>
         <div class="row">
           <button class="btn" id="btnContinue">📖 Continuă: Curs ${nextCourse.nr} – ${nextCourse.title}</button>
           <button class="btn sec" id="btnQuickCards">🃏 Revizuiește flashcards (${due} scadente)</button>
-          <button class="btn sec" id="btnQuickExam">🎓 Simulare examen</button>
+          <button class="btn sec" id="btnQuickExam">🎓 Simulare examen (C++)</button>
         </div>
       </div>
 
@@ -378,6 +385,48 @@
     const prev = courses[idx - 1];
     const next = courses[idx + 1];
     const p = courseProgress(c);
+    const pyCourse = lang === "both" ? window.COURSES_PY.find(x => x.id === cid) : null;
+
+    const renderSectionCard = (s, i, lng, withCheck) => {
+      const done = withCheck && !!state.doneSections[`${c.id}-${i}`];
+      return `
+        <section class="section" ${withCheck ? `id="sec-${i}"` : ""}>
+          <h3>
+            <span>${s.t}</span>
+            ${withCheck ? `<label class="check"><input type="checkbox" data-key="${c.id}-${i}" data-idx="${i}" ${done ? "checked" : ""}> Parcurs</label>` : ""}
+          </h3>
+          ${s.p ? `<div class="body">${s.p}</div>` : ""}
+          ${s.code ? codeBlock(s.code, lng) : ""}
+          ${s.tip ? `<div class="note tip">💡 <b>De reținut:</b> ${s.tip}</div>` : ""}
+          ${s.warn ? `<div class="note warn">⚠️ <b>Atenție:</b> ${s.warn}</div>` : ""}
+        </section>`;
+    };
+
+    const bodyHtml = lang === "both" && pyCourse
+      ? `
+        <div class="parallel-grid">
+          <div>
+            <div class="col-head cpp">⚡ C++ <span class="badge">Pentru examen</span></div>
+            ${c.sections.map((s, i) => renderSectionCard(s, i, "cpp", true)).join("")}
+          </div>
+          <div>
+            <div class="col-head py">🐍 Python <span class="badge">Echivalent</span></div>
+            ${pyCourse.sections.map((s, i) => renderSectionCard(s, i, "py", false)).join("")}
+          </div>
+        </div>`
+      : `
+        <div class="lesson-layout">
+          <aside class="toc">
+            <div class="small muted" style="padding:4px 8px 8px;font-weight:700">CUPRINS (<span id="tocPct">${p.pct}%</span>)</div>
+            ${c.sections.map((s, i) => {
+              const done = !!state.doneSections[`${c.id}-${i}`];
+              return `<a href="#sec-${i}" id="toc-${i}" class="${done ? "done" : ""}"><span>${done ? "✓" : "•"}</span><span>${s.t}</span></a>`;
+            }).join("")}
+          </aside>
+          <div>
+            ${c.sections.map((s, i) => renderSectionCard(s, i, lang === "py" ? "py" : "cpp", true)).join("")}
+          </div>
+        </div>`;
 
     main.innerHTML = `
       <div class="row" style="margin-bottom:14px">
@@ -390,47 +439,19 @@
       <div class="row" style="margin-bottom:4px">
         <span style="font-size:32px">${c.icon}</span>
         <div>
-          <div class="small" style="color:var(--accent2);font-weight:700">CURSUL ${c.nr}</div>
+          <div class="small" style="color:var(--accent2);font-weight:700">CURSUL ${c.nr} · ${langLabel()} · <span id="hdrPct">${p.pct}%</span> parcurs</div>
           <h1>${c.title}</h1>
         </div>
       </div>
       <p class="lead">${c.subtitle}</p>
 
-      <div class="lesson-layout">
-        <aside class="toc">
-          <div class="small muted" style="padding:4px 8px 8px;font-weight:700">CUPRINS (<span id="tocPct">${p.pct}%</span>)</div>
-          ${c.sections.map((s, i) => {
-            const done = !!state.doneSections[`${c.id}-${i}`];
-            return `<a href="#sec-${i}" id="toc-${i}" class="${done ? "done" : ""}"><span>${done ? "✓" : "•"}</span><span>${s.t}</span></a>`;
-          }).join("")}
-        </aside>
+      ${bodyHtml}
 
-        <div>
-          ${c.sections.map((s, i) => {
-            const done = !!state.doneSections[`${c.id}-${i}`];
-            return `
-              <section class="section" id="sec-${i}">
-                <h3>
-                  <span>${s.t}</span>
-                  <label class="check">
-                    <input type="checkbox" data-key="${c.id}-${i}" data-idx="${i}" ${done ? "checked" : ""}>
-                    Parcurs
-                  </label>
-                </h3>
-                ${s.p ? `<div class="body">${s.p}</div>` : ""}
-                ${s.code ? codeBlock(s.code) : ""}
-                ${s.tip ? `<div class="note tip">💡 <b>De reținut:</b> ${s.tip}</div>` : ""}
-                ${s.warn ? `<div class="note warn">⚠️ <b>Atenție:</b> ${s.warn}</div>` : ""}
-              </section>`;
-          }).join("")}
-
-          <div class="row" style="margin-top:20px">
-            ${prev ? `<button class="btn sec" id="prevC">← Curs ${prev.nr}: ${prev.title}</button>` : "<span></span>"}
-            <span class="spacer"></span>
-            <button class="btn ok" id="markAllDone">✓ Marchează tot cursul parcurs</button>
-            ${next ? `<button class="btn" id="nextC">Curs ${next.nr}: ${next.title} →</button>` : ""}
-          </div>
-        </div>
+      <div class="row" style="margin-top:20px">
+        ${prev ? `<button class="btn sec" id="prevC">← Curs ${prev.nr}: ${prev.title}</button>` : "<span></span>"}
+        <span class="spacer"></span>
+        <button class="btn ok" id="markAllDone">✓ Marchează tot cursul parcurs</button>
+        ${next ? `<button class="btn" id="nextC">Curs ${next.nr}: ${next.title} →</button>` : ""}
       </div>
     `;
 
@@ -442,7 +463,10 @@
 
     function refreshToc() {
       const pr = courseProgress(c);
-      $("#tocPct", main).textContent = `${pr.pct}%`;
+      const t = $("#tocPct", main);
+      if (t) t.textContent = `${pr.pct}%`;
+      const h = $("#hdrPct", main);
+      if (h) h.textContent = `${pr.pct}%`;
     }
 
     $$(".check input", main).forEach(cb => {
@@ -453,8 +477,10 @@
         else delete state.doneSections[key];
         saveState();
         const a = $(`#toc-${i}`, main);
-        a.classList.toggle("done", cb.checked);
-        a.firstElementChild.textContent = cb.checked ? "✓" : "•";
+        if (a) {
+          a.classList.toggle("done", cb.checked);
+          a.firstElementChild.textContent = cb.checked ? "✓" : "•";
+        }
         refreshToc();
       };
     });
@@ -864,14 +890,17 @@
     };
   }
 
-  // ---------- 5. SIMULARE EXAMEN ----------
+  // ---------- 5. SIMULARE EXAMEN (întotdeauna în C++) ----------
   function renderExamIntro(main) {
-    const allQuiz = getQuiz();
+    const allQuiz = window.QUIZ;
     const examN = Math.min(25, allQuiz.length);
     const history = state.exams.slice().reverse().slice(0, 8);
     main.innerHTML = `
-      <h1>Simulare examen POO (${langLabel()})</h1>
-      <p class="lead">${examN} de întrebări aleatorii din toate cursurile (2–11), limită de timp 20 de minute, notare pe scara 1–10. Răspunsurile pot fi modificate înainte de predare.</p>
+      <div class="row" style="margin-bottom:6px">
+        <h1 style="margin:0">Simulare examen POO</h1>
+        <span class="pill" style="border-color:var(--accent);color:var(--text)">⚡ Examen oficial: C++</span>
+      </div>
+      <p class="lead">${examN} de întrebări aleatorii în <b>C++</b> din toate cursurile (2–11), limită de timp 20 de minute, notare pe scara 1–10. Răspunsurile pot fi modificate înainte de predare.</p>
 
       <div class="card" style="max-width:680px;margin-bottom:20px">
         <div class="row">
@@ -880,7 +909,7 @@
             <p class="small muted" style="margin:0">Nota se calculează: 1 punct din oficiu + 9 × (corecte / ${examN}).</p>
           </div>
           <span class="spacer"></span>
-          <button class="btn" id="startExam">🎓 Începe simularea</button>
+          <button class="btn" id="startExam">🎓 Începe simularea (C++)</button>
         </div>
       </div>
 
@@ -982,7 +1011,7 @@
 
           <div class="card">
             <div class="q-text">${esc(q.q)}</div>
-            ${q.code ? codeBlock(q.code) : ""}
+            ${q.code ? codeBlock(q.code, "cpp") : ""}
             <div class="opts">
               ${q.o.map((opt, k) => `
                 <div class="opt ${answers[idx] === k ? "sel" : ""}" data-k="${k}">
@@ -1035,6 +1064,13 @@
   }
 
   // ---------- 6. EXERCIȚII PRACTICE ----------
+  function findMatchingPyPractice(cppItem) {
+    const sameCourse = window.PRACTICE_PY.filter(x => x.c === cppItem.c);
+    if (sameCourse.length === 1) return sameCourse[0];
+    const words = cppItem.title.toLowerCase().split(/\s+/).filter(w => w.length > 3);
+    return sameCourse.find(x => words.some(w => x.title.toLowerCase().includes(w))) || null;
+  }
+
   function renderPractice(main, initialFilter = "all") {
     const allPrac = getPractice();
     const courses = getCourses();
@@ -1046,7 +1082,7 @@
 
       main.innerHTML = `
         <h1>Exerciții practice (${langLabel()})</h1>
-        <p class="lead">Scrie schița de rezolvare în caseta de cod (se salvează automat în browser), apoi compară cu soluția model.</p>
+        <p class="lead">${lang === "both" ? "Scrie rezolvarea în <b>C++</b> (pentru examen), apoi compară soluția model <b>C++ și Python în paralel</b>." : "Scrie schița de rezolvare în caseta de cod (se salvează automat în browser), apoi compară cu soluția model."}</p>
 
         <div class="chips" id="prChips" style="margin-bottom:18px">
           <span class="chip ${filter === "all" ? "on" : ""}" data-f="all">Toate (${allPrac.length})</span>
@@ -1058,6 +1094,13 @@
           const crs = courseById(p.c);
           const done = !!state.practiceDone[p._i];
           const saved = state.scratch[p._i] || "";
+          const pyMatch = lang === "both" ? findMatchingPyPractice(p) : null;
+          const solHtml = pyMatch
+            ? `<div class="parallel-grid" style="margin-top:10px">
+                 <div><div class="col-head cpp">⚡ C++ <span class="badge">Examen</span></div>${codeBlock(p.sol, "cpp")}</div>
+                 <div><div class="col-head py">🐍 Python <span class="badge">Echivalent</span></div>${codeBlock(pyMatch.sol, "py")}</div>
+               </div>`
+            : codeBlock(p.sol, lang === "py" ? "py" : "cpp");
           return `
             <div class="card" style="margin-bottom:16px">
               <div class="row" style="margin-bottom:8px">
@@ -1072,8 +1115,8 @@
               <div class="small" style="color:#d6dcff">${p.task}</div>
               <textarea class="scratch" data-i="${p._i}" placeholder="${lang === "py" ? "# Scrie aici rezolvarea ta Python..." : "// Scrie aici rezolvarea ta C++..."}">${esc(saved)}</textarea>
               <details class="sol">
-                <summary>Vezi soluția model</summary>
-                ${codeBlock(p.sol)}
+                <summary>${pyMatch ? "Vezi soluția model (C++ ∥ Python)" : "Vezi soluția model"}</summary>
+                ${solHtml}
               </details>
             </div>`;
         }).join("")}
@@ -1197,24 +1240,41 @@
   ];
 
   function renderCheat(main) {
-    const source = lang === "py" ? CHEAT_BLOCKS_PY : CHEAT_BLOCKS;
     main.innerHTML = `
       <h1>Fișă rapidă de examen (${langLabel()})</h1>
       <p class="lead">Toate regulile, formulele și capcanele din Cursurile 2–11, într-un singur loc.</p>
-      <input class="search" id="cheatSearch" placeholder="Filtrează rapid (ex: ${lang === "py" ? "MRO, super, ABC, deepcopy, __add__" : "virtual, static, operator=, const"})...">
-      <div class="grid g2 cheat" id="cheatGrid"></div>
+      <input class="search" id="cheatSearch" placeholder="Filtrează rapid (ex: virtual, MRO, static, super, const, ABC)...">
+      <div id="cheatGrid"></div>
     `;
 
     function draw(q = "") {
       const ql = q.trim().toLowerCase();
-      const blocks = source.filter(b =>
+      const filterList = (arr) => arr.filter(b =>
         !ql || b.h.toLowerCase().includes(ql) || b.items.some(x => x.toLowerCase().includes(ql))
       );
-      $("#cheatGrid", main).innerHTML = blocks.map(b => `
-        <div class="card">
+      const renderList = (arr) => arr.map(b => `
+        <div class="card" style="margin-bottom:14px">
           <h3>${b.h}</h3>
           <ul>${b.items.map(x => `<li>${x}</li>`).join("")}</ul>
         </div>`).join("") || `<div class="card muted">Nimic găsit pentru „${esc(q)}”.</div>`;
+
+      const container = $("#cheatGrid", main);
+      if (lang === "both") {
+        container.className = "parallel-grid cheat";
+        container.innerHTML = `
+          <div>
+            <div class="col-head cpp">⚡ C++ <span class="badge">Pentru examen</span></div>
+            ${renderList(filterList(CHEAT_BLOCKS))}
+          </div>
+          <div>
+            <div class="col-head py">🐍 Python <span class="badge">Echivalent</span></div>
+            ${renderList(filterList(CHEAT_BLOCKS_PY))}
+          </div>`;
+      } else {
+        const source = lang === "py" ? CHEAT_BLOCKS_PY : CHEAT_BLOCKS;
+        container.className = "grid g2 cheat";
+        container.innerHTML = renderList(filterList(source));
+      }
     }
 
     draw();
