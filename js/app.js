@@ -2,8 +2,19 @@
 (function () {
   "use strict";
 
-  const STORAGE_KEY = "poo_master_v1";
+  const LANG_KEY = "poo_master_lang";
+  const STORAGE_KEYS = { cpp: "poo_master_v1", py: "poo_master_py_v1" };
   const BOX_DAYS = [0, 0, 1, 3, 7, 14]; // intervale Leitner în zile (box 1..5)
+
+  let lang = (function () {
+    try { return localStorage.getItem(LANG_KEY) === "py" ? "py" : "cpp"; } catch { return "cpp"; }
+  })();
+
+  const getCourses  = () => lang === "py" ? window.COURSES_PY  : window.COURSES;
+  const getQuiz     = () => lang === "py" ? window.QUIZ_PY     : window.QUIZ;
+  const getCards    = () => lang === "py" ? window.CARDS_PY    : window.CARDS;
+  const getPractice = () => lang === "py" ? window.PRACTICE_PY : window.PRACTICE;
+  const langLabel   = () => lang === "py" ? "Python" : "C++";
 
   // ---------- Stare persistentă ----------
   function defaultState() {
@@ -20,7 +31,7 @@
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEYS[lang]);
       if (!raw) return defaultState();
       const s = JSON.parse(raw);
       return Object.assign(defaultState(), s);
@@ -31,7 +42,7 @@
 
   let state = loadState();
   function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    try { localStorage.setItem(STORAGE_KEYS[lang], JSON.stringify(state)); } catch {}
   }
 
   function touchActivity() {
@@ -101,8 +112,41 @@
     return s;
   }
 
+  function highlightPy(code) {
+    let s = esc(code);
+    const placeholders = [];
+    const toTag = (n) => {
+      let t = "";
+      let x = n + 1;
+      while (x > 0) { t = String.fromCharCode(65 + ((x - 1) % 26)) + t; x = Math.floor((x - 1) / 26); }
+      return `\u0001${t}\u0002`;
+    };
+    const hold = (html) => {
+      const id = toTag(placeholders.length);
+      placeholders.push([id, html]);
+      return id;
+    };
+
+    // Comentarii (# ...)
+    s = s.replace(/#[^\n]*/g, m => hold(`<span class="tk-c">${m}</span>`));
+    // Șiruri f-string / ghilimele
+    s = s.replace(/f?&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;/g, m => hold(`<span class="tk-s">${m}</span>`));
+    s = s.replace(/f?'(?:\\.|[^'])*?'/g, m => hold(`<span class="tk-s">${m}</span>`));
+    // Decoratori (@property, @abstractmethod etc.)
+    s = s.replace(/(^|\n)([ \t]*@[\w.]+)/g, (_, a, b) => a + hold(`<span class="tk-p">${b}</span>`));
+
+    const kw = /\b(class|def|return|if|elif|else|for|while|in|is|not|and|or|import|from|as|with|pass|raise|del|global|nonlocal|lambda|None|True|False)\b/g;
+    s = s.replace(kw, '<span class="tk-k">$1</span>');
+    const tp = /\b(self|cls|int|float|str|bool|list|dict|set|tuple|object|super|print|len|isinstance|issubclass|type|range|iter|getattr|ABC|Generic|TypeVar|List)\b/g;
+    s = s.replace(tp, '<span class="tk-t">$1</span>');
+    s = s.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tk-n">$1</span>');
+
+    for (const [id, html] of placeholders) s = s.split(id).join(html);
+    return s;
+  }
+
   function codeBlock(code) {
-    return `<pre class="code"><code>${highlightCpp(code)}</code></pre>`;
+    return `<pre class="code"><code>${lang === "py" ? highlightPy(code) : highlightCpp(code)}</code></pre>`;
   }
 
   let toastTimer = null;
@@ -115,7 +159,7 @@
   }
 
   function courseById(id) {
-    return window.COURSES.find(c => c.id === id);
+    return getCourses().find(c => c.id === id);
   }
 
   function courseProgress(course) {
@@ -129,7 +173,7 @@
 
   function totalSectionsProgress() {
     let done = 0, total = 0;
-    window.COURSES.forEach(c => {
+    getCourses().forEach(c => {
       const p = courseProgress(c);
       done += p.done;
       total += p.total;
@@ -144,7 +188,7 @@
   function getDueCardIndices(courseFilter = "all") {
     const now = Date.now();
     const out = [];
-    window.CARDS.forEach((c, i) => {
+    getCards().forEach((c, i) => {
       if (courseFilter !== "all" && c.c !== courseFilter) return;
       const m = cardMeta(i);
       if (m.next <= now) out.push(i);
@@ -190,22 +234,26 @@
 
   // ---------- 1. ACASĂ (Dashboard) ----------
   function renderHome(main) {
+    const courses = getCourses();
+    const cards = getCards();
+    const quiz = getQuiz();
+    const practice = getPractice();
     const sec = totalSectionsProgress();
     const due = getDueCardIndices("all").length;
-    const mastered = window.CARDS.filter((_, i) => cardMeta(i).box >= 4).length;
+    const mastered = cards.filter((_, i) => cardMeta(i).box >= 4).length;
     const acc = state.quizStats.answered
       ? Math.round((state.quizStats.correct / state.quizStats.answered) * 100)
       : 0;
     const pracDone = Object.values(state.practiceDone).filter(Boolean).length;
 
     // Următorul curs neterminat
-    const nextCourse = window.COURSES.find(c => courseProgress(c).pct < 100) || window.COURSES[0];
+    const nextCourse = courses.find(c => courseProgress(c).pct < 100) || courses[0];
 
     main.innerHTML = `
       <div class="hero">
-        <h1>Bun venit la POO Master!</h1>
+        <h1>Bun venit la POO Master (${langLabel()})!</h1>
         <p class="lead" style="color:#d6dcff;margin-bottom:16px">
-          Toate cele 10 cursuri (Curs 2 – Curs 11) sintetizate în lecții structurate, ${window.CARDS.length} flashcards cu repetiție spațiată, ${window.QUIZ.length} grile cu explicații și simulare de examen.
+          Toate cele 10 cursuri (Curs 2 – Curs 11) în <b>${langLabel()}</b>: lecții structurate, ${cards.length} flashcards cu repetiție spațiată, ${quiz.length} grile cu explicații și simulare de examen.
         </p>
         <div class="row">
           <button class="btn" id="btnContinue">📖 Continuă: Curs ${nextCourse.nr} – ${nextCourse.title}</button>
@@ -220,7 +268,7 @@
           <div class="lbl">Lecții parcurse (${sec.done}/${sec.total})</div>
         </div>
         <div class="card stat">
-          <div class="num">${mastered}/${window.CARDS.length}</div>
+          <div class="num">${mastered}/${cards.length}</div>
           <div class="lbl">Flashcards stăpânite (cutia 4–5)</div>
         </div>
         <div class="card stat">
@@ -228,14 +276,14 @@
           <div class="lbl">Acuratețe quiz (${state.quizStats.correct}/${state.quizStats.answered})</div>
         </div>
         <div class="card stat">
-          <div class="num">${pracDone}/${window.PRACTICE.length}</div>
+          <div class="num">${pracDone}/${practice.length}</div>
           <div class="lbl">Exerciții practice rezolvate</div>
         </div>
       </div>
 
-      <h2>Harta cursurilor</h2>
+      <h2>Harta cursurilor (${langLabel()})</h2>
       <div class="grid g2">
-        ${window.COURSES.map(c => {
+        ${courses.map(c => {
           const p = courseProgress(c);
           return `
             <div class="card click course-card" data-cid="${c.id}">
@@ -268,16 +316,17 @@
 
   // ---------- 2. LECȚII ----------
   function renderLessonsList(main) {
+    const courses = getCourses();
     main.innerHTML = `
-      <h1>Lecții POO</h1>
+      <h1>Lecții POO (${langLabel()})</h1>
       <p class="lead">Alege un curs pentru a studia teoria, exemplele de cod comentate și observațiile importante de examen.</p>
-      <input class="search" id="lessonSearch" placeholder="Caută un concept (ex: virtual, this, copiere, Abstract Factory, friend)...">
+      <input class="search" id="lessonSearch" placeholder="Caută un concept (ex: ${lang === "py" ? "self, super, MRO, ABC, Abstract Factory" : "virtual, this, copiere, Abstract Factory, friend"})...">
       <div class="grid g2" id="coursesGrid"></div>
     `;
 
     function draw(q = "") {
       const ql = q.trim().toLowerCase();
-      const list = window.COURSES.filter(c => {
+      const list = courses.filter(c => {
         if (!ql) return true;
         if (c.title.toLowerCase().includes(ql) || c.subtitle.toLowerCase().includes(ql)) return true;
         return c.sections.some(s =>
@@ -322,11 +371,12 @@
   }
 
   function renderLessonDetail(main, cid) {
-    const idx = window.COURSES.findIndex(c => c.id === cid);
-    const c = window.COURSES[idx];
+    const courses = getCourses();
+    const idx = courses.findIndex(c => c.id === cid);
+    const c = courses[idx];
     if (!c) return go("lessons", { courseId: null });
-    const prev = window.COURSES[idx - 1];
-    const next = window.COURSES[idx + 1];
+    const prev = courses[idx - 1];
+    const next = courses[idx + 1];
     const p = courseProgress(c);
 
     main.innerHTML = `
@@ -422,6 +472,8 @@
 
   // ---------- 3. FLASHCARDS (Leitner) ----------
   function renderCards(main, initialFilter = "all") {
+    const allCards = getCards();
+    const courses = getCourses();
     let filter = initialFilter;
     let onlyDue = true;
     let queue = [];
@@ -431,7 +483,7 @@
     function buildQueue() {
       const now = Date.now();
       queue = [];
-      window.CARDS.forEach((c, i) => {
+      allCards.forEach((c, i) => {
         if (filter !== "all" && c.c !== filter) return;
         const m = cardMeta(i);
         if (!onlyDue || m.next <= now) queue.push(i);
@@ -443,7 +495,7 @@
 
     function boxCounts() {
       const counts = [0, 0, 0, 0, 0, 0];
-      window.CARDS.forEach((c, i) => {
+      allCards.forEach((c, i) => {
         if (filter !== "all" && c.c !== filter) return;
         counts[cardMeta(i).box]++;
       });
@@ -493,7 +545,7 @@
           </div>`;
       } else {
         const idx = queue[pos];
-        const card = window.CARDS[idx];
+        const card = allCards[idx];
         const meta = cardMeta(idx);
         const crs = courseById(card.c);
         stageHtml = `
@@ -528,14 +580,14 @@
       }
 
       main.innerHTML = `
-        <h1>Flashcards (Repetiție spațiată)</h1>
+        <h1>Flashcards (${langLabel()})</h1>
         <p class="lead">Sistem Leitner în 5 cutii: cardurile grele revin imediat, cele știute se programează la 1, 3, 7 și 14 zile.</p>
 
         <div class="card" style="margin-bottom:16px">
           <div class="row" style="margin-bottom:12px">
             <div class="chips" id="fcChips">
-              <span class="chip ${filter === "all" ? "on" : ""}" data-f="all">Toate (${window.CARDS.length})</span>
-              ${window.COURSES.map(c => `<span class="chip ${filter === c.id ? "on" : ""}" data-f="${c.id}">C${c.nr}</span>`).join("")}
+              <span class="chip ${filter === "all" ? "on" : ""}" data-f="all">Toate (${allCards.length})</span>
+              ${courses.map(c => `<span class="chip ${filter === c.id ? "on" : ""}" data-f="${c.id}">C${c.nr}</span>`).join("")}
             </div>
             <span class="spacer"></span>
             <label class="small muted" style="display:flex;align-items:center;gap:6px;cursor:pointer">
@@ -611,19 +663,21 @@
 
   // ---------- 4. QUIZ ----------
   function renderQuizSetup(main, preselect) {
-    const selected = new Set(preselect ? [preselect] : window.COURSES.map(c => c.id));
+    const courses = getCourses();
+    const allQuiz = getQuiz();
+    const selected = new Set(preselect ? [preselect] : courses.map(c => c.id));
     let count = 10;
     let onlyWrong = false;
 
     function draw() {
       const wrongCount = Object.keys(state.quizStats.wrongIds || {}).length;
-      const pool = window.QUIZ.map((q, i) => ({ ...q, _id: i })).filter(q => {
+      const pool = allQuiz.map((q, i) => ({ ...q, _id: i })).filter(q => {
         if (onlyWrong) return !!state.quizStats.wrongIds[q._id];
         return selected.has(q.c);
       });
 
       main.innerHTML = `
-        <h1>Quiz pe capitole</h1>
+        <h1>Quiz pe capitole (${langLabel()})</h1>
         <p class="lead">Testează-ți cunoștințele cu feedback imediat și explicații pentru fiecare întrebare.</p>
 
         <div class="card" style="max-width:760px">
@@ -634,7 +688,7 @@
             ${wrongCount > 0 ? `<button class="btn ${onlyWrong ? "warn" : "sec"} small" id="btnWrong">🔁 Doar greșite anterior (${wrongCount})</button>` : ""}
           </div>
           <div class="chips" id="qChips">
-            ${window.COURSES.map(c => `
+            ${courses.map(c => `
               <span class="chip ${!onlyWrong && selected.has(c.id) ? "on" : ""}" data-c="${c.id}">
                 C${c.nr}: ${c.title}
               </span>`).join("")}
@@ -657,7 +711,7 @@
         </div>
       `;
 
-      $("#selAll", main).onclick = () => { onlyWrong = false; window.COURSES.forEach(c => selected.add(c.id)); draw(); };
+      $("#selAll", main).onclick = () => { onlyWrong = false; courses.forEach(c => selected.add(c.id)); draw(); };
       $("#selNone", main).onclick = () => { onlyWrong = false; selected.clear(); draw(); };
       const bw = $("#btnWrong", main);
       if (bw) bw.onclick = () => { onlyWrong = !onlyWrong; draw(); };
@@ -812,16 +866,18 @@
 
   // ---------- 5. SIMULARE EXAMEN ----------
   function renderExamIntro(main) {
+    const allQuiz = getQuiz();
+    const examN = Math.min(25, allQuiz.length);
     const history = state.exams.slice().reverse().slice(0, 8);
     main.innerHTML = `
-      <h1>Simulare examen POO</h1>
-      <p class="lead">25 de întrebări aleatorii din toate cursurile (2–11), limită de timp 20 de minute, notare pe scara 1–10. Răspunsurile pot fi modificate înainte de predare.</p>
+      <h1>Simulare examen POO (${langLabel()})</h1>
+      <p class="lead">${examN} de întrebări aleatorii din toate cursurile (2–11), limită de timp 20 de minute, notare pe scara 1–10. Răspunsurile pot fi modificate înainte de predare.</p>
 
       <div class="card" style="max-width:680px;margin-bottom:20px">
         <div class="row">
           <div>
             <h3>Pregătit pentru testare?</h3>
-            <p class="small muted" style="margin:0">Nota se calculează: 1 punct din oficiu + 9 × (corecte / 25).</p>
+            <p class="small muted" style="margin:0">Nota se calculează: 1 punct din oficiu + 9 × (corecte / ${examN}).</p>
           </div>
           <span class="spacer"></span>
           <button class="btn" id="startExam">🎓 Începe simularea</button>
@@ -839,7 +895,7 @@
     `;
 
     $("#startExam", main).onclick = () => {
-      const items = shuffle(window.QUIZ.map((q, i) => ({ ...q, _id: i }))).slice(0, 25);
+      const items = shuffle(allQuiz.map((q, i) => ({ ...q, _id: i }))).slice(0, examN);
       runExam(main, items);
     };
   }
@@ -980,19 +1036,21 @@
 
   // ---------- 6. EXERCIȚII PRACTICE ----------
   function renderPractice(main, initialFilter = "all") {
+    const allPrac = getPractice();
+    const courses = getCourses();
     let filter = initialFilter;
 
     function draw() {
-      const list = window.PRACTICE.map((p, i) => ({ ...p, _i: i }))
+      const list = allPrac.map((p, i) => ({ ...p, _i: i }))
         .filter(p => filter === "all" || p.c === filter);
 
       main.innerHTML = `
-        <h1>Exerciții practice (temele din curs)</h1>
+        <h1>Exerciții practice (${langLabel()})</h1>
         <p class="lead">Scrie schița de rezolvare în caseta de cod (se salvează automat în browser), apoi compară cu soluția model.</p>
 
         <div class="chips" id="prChips" style="margin-bottom:18px">
-          <span class="chip ${filter === "all" ? "on" : ""}" data-f="all">Toate (${window.PRACTICE.length})</span>
-          ${window.COURSES.filter(c => window.PRACTICE.some(p => p.c === c.id)).map(c =>
+          <span class="chip ${filter === "all" ? "on" : ""}" data-f="all">Toate (${allPrac.length})</span>
+          ${courses.filter(c => allPrac.some(p => p.c === c.id)).map(c =>
             `<span class="chip ${filter === c.id ? "on" : ""}" data-f="${c.id}">C${c.nr}</span>`).join("")}
         </div>
 
@@ -1012,7 +1070,7 @@
                 </label>
               </div>
               <div class="small" style="color:#d6dcff">${p.task}</div>
-              <textarea class="scratch" data-i="${p._i}" placeholder="// Scrie aici rezolvarea ta C++...">${esc(saved)}</textarea>
+              <textarea class="scratch" data-i="${p._i}" placeholder="${lang === "py" ? "# Scrie aici rezolvarea ta Python..." : "// Scrie aici rezolvarea ta C++..."}">${esc(saved)}</textarea>
               <details class="sol">
                 <summary>Vezi soluția model</summary>
                 ${codeBlock(p.sol)}
@@ -1101,17 +1159,55 @@
     ]}
   ];
 
+  const CHEAT_BLOCKS_PY = [
+    { h: "Acces, încapsulare & @property", items: [
+      "<code>x</code> public · <code>_x</code> protected (convenție) · <code>__x</code> private (<b>name mangling</b> <code>_Clasa__x</code>).",
+      "<code>@property</code> = getter; <code>@x.setter</code> = setter cu validare.",
+      "<code>self</code> = referința la obiectul curent (echivalentul <code>this</code>)."
+    ]},
+    { h: "Constructori, copiere & imutabilitate", items: [
+      "<code>__new__</code> alocă; <code>__init__</code> inițializează. Nu pune liste goale <code>=[]</code> ca parametri impliciți!",
+      "<code>p2 = p1</code> (referință) · <code>copy.copy</code> (superficială) · <code>copy.deepcopy</code> (adâncă).",
+      "<code>__del__</code> destructor; pentru resurse folosește <code>with</code> (context managers).",
+      "Imutabilitate: <code>@property</code> fără setter sau <code>@dataclass(frozen=True)</code>."
+    ]},
+    { h: "Atribute de clasă & metode statice", items: [
+      "Atribut de clasă (static): definit direct în corpul clasei; modifică-l prin <code>Clasa.x</code> sau <code>cls.x</code>.",
+      "<code>@staticmethod</code>: fără <code>self</code>/<code>cls</code>.",
+      "<code>@classmethod</code>: primește <code>cls</code>, bun pentru constructori alternativi."
+    ]},
+    { h: "Operatori speciali (Dunder Methods)", items: [
+      "<code>__add__</code> (+), <code>__radd__</code> (operanzi inversați: <code>2 + z</code>), <code>__iadd__</code> (+=).",
+      "<code>__getitem__</code> / <code>__setitem__</code> (<code>[]</code>) · <code>__call__</code> (<code>()</code>).",
+      "Python <b>nu</b> are <code>++</code> / <code>--</code> și nu permite supraîncărcarea lui <code>=</code>.",
+      "<code>__str__</code> (pentru <code>print</code>) · <code>__repr__</code> (debug) · <code>__float__</code> / <code>__int__</code>."
+    ]},
+    { h: "Relații, moștenire & MRO", items: [
+      "Asociere multiplă: <code>list</code> (ordonată) / <code>set</code> (neordonată) / clasă nouă (m:n).",
+      "Derivare: <code>class D(B):</code> · apelează explicit <code>super().__init__(...)</code>.",
+      "Diamant (moștenire multiplă) ⇒ <b>MRO (C3)</b> (<code>Clasa.mro()</code>) + <code>super()</code> cooperativ.",
+      "<code>isinstance(obj, Clasa)</code> și <code>issubclass(D, B)</code>."
+    ]},
+    { h: "Polimorfism, ABC, Generice & Abstract Factory", items: [
+      "Toate metodele sunt <b>virtuale implicit</b> (legare dinamică); suportă <b>Duck Typing</b>.",
+      "Clasă abstractă: <code>class Figura(ABC):</code> + <code>@abstractmethod</code> (instanțierea dă <code>TypeError</code>).",
+      "Generice: <code>T = TypeVar('T')</code> + <code>class Triplet(Generic[T]):</code>.",
+      "Abstract Factory: FabricaAbstractă, FabricaConcretă, ProdusAbstract, ProdusConcret, Client."
+    ]}
+  ];
+
   function renderCheat(main) {
+    const source = lang === "py" ? CHEAT_BLOCKS_PY : CHEAT_BLOCKS;
     main.innerHTML = `
-      <h1>Fișă rapidă de examen</h1>
+      <h1>Fișă rapidă de examen (${langLabel()})</h1>
       <p class="lead">Toate regulile, formulele și capcanele din Cursurile 2–11, într-un singur loc.</p>
-      <input class="search" id="cheatSearch" placeholder="Filtrează rapid (ex: virtual, static, operator=, const)...">
+      <input class="search" id="cheatSearch" placeholder="Filtrează rapid (ex: ${lang === "py" ? "MRO, super, ABC, deepcopy, __add__" : "virtual, static, operator=, const"})...">
       <div class="grid g2 cheat" id="cheatGrid"></div>
     `;
 
     function draw(q = "") {
       const ql = q.trim().toLowerCase();
-      const blocks = CHEAT_BLOCKS.filter(b =>
+      const blocks = source.filter(b =>
         !ql || b.h.toLowerCase().includes(ql) || b.items.some(x => x.toLowerCase().includes(ql))
       );
       $("#cheatGrid", main).innerHTML = blocks.map(b => `
@@ -1126,6 +1222,25 @@
   }
 
   // ---------- Inițializare ----------
+  function syncLangButtons() {
+    $$("#langSwitch button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
+  }
+
+  $$("#langSwitch button").forEach(b => {
+    b.onclick = () => {
+      const next = b.dataset.lang;
+      if (next === lang) return;
+      saveState();
+      lang = next;
+      try { localStorage.setItem(LANG_KEY, lang); } catch {}
+      state = loadState();
+      syncLangButtons();
+      renderStreak();
+      toast(`Mod schimbat pe ${langLabel()}`);
+      go(currentView, currentView === "lessons" ? { courseId: activeCourseId } : {});
+    };
+  });
+
   $$(".nav a").forEach(a => {
     a.onclick = () => {
       if (a.dataset.view === "lessons") activeCourseId = null;
@@ -1136,11 +1251,11 @@
   $("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
 
   $("#resetBtn").onclick = () => {
-    if (!confirm("Sigur vrei să ștergi tot progresul (lecții, flashcards, scoruri, simulări)?")) return;
+    if (!confirm(`Sigur vrei să ștergi tot progresul pentru ${langLabel()} (lecții, flashcards, scoruri, simulări)?`)) return;
     state = defaultState();
     saveState();
     renderStreak();
-    toast("Progresul a fost resetat.");
+    toast(`Progresul pentru ${langLabel()} a fost resetat.`);
     go("home");
   };
 
@@ -1149,6 +1264,7 @@
     if (window._keyHandler) window._keyHandler(e);
   });
 
+  syncLangButtons();
   renderStreak();
   go("home");
 })();
